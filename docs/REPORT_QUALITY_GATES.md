@@ -23,6 +23,8 @@ Citation validation or local Evidence Critic
     ↓
 Structured Claim generation for indexed evidence
     ↓
+Semantic check for cloud answers: does the cited passage support the claim?
+    ↓
 Answer completeness and substantive-content check
     ↓
 Render the stored Run as HTML (no second model call)

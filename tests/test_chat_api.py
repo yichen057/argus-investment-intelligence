@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -17,6 +18,7 @@ from investment_agent.search import (
     WebSearchResponse,
 )
 from investment_agent.storage import AgentRun, Base, Claim, ModelCall, ToolCallRecord
+from tests.helpers import SupportingJudge
 
 
 def test_chat_query_retrieves_evidence_after_document_ingest(tmp_path) -> None:
@@ -136,7 +138,7 @@ def test_web_research_works_without_uploaded_documents_and_generates_report(
                 estimated_cost_usd=0.007,
             )
 
-    class FakeAnswerProvider:
+    class FakeAnswerProvider(SupportingJudge):
         provider_name = "moonshot"
         model_name = "kimi-k2.6"
         deployment = Deployment.CLOUD
@@ -240,8 +242,11 @@ def test_web_research_works_without_uploaded_documents_and_generates_report(
     assert payload["search_provider"] == "exa"
     assert payload["search_calls"] == 1
     assert payload["search_estimated_cost_usd"] == 0.007
-    assert payload["answer_model_estimated_cost_usd"] == 0.0054
-    assert payload["total_estimated_cost_usd"] == 0.0124
+    assert payload["search"]["semantic_verification"]["status"] == "completed"
+    assert payload["search"]["semantic_verification"]["passed"] is True
+    # The answer call ($0.0054) and the semantic check ($0.001) are both billed.
+    assert payload["answer_model_estimated_cost_usd"] == pytest.approx(0.0064)
+    assert payload["total_estimated_cost_usd"] == pytest.approx(0.0134)
 
     report = client.post(
         "/reports/generate",
@@ -256,12 +261,12 @@ def test_web_research_works_without_uploaded_documents_and_generates_report(
     assert report.json()["report_json"]["style_pack"]["id"] == "general_research"
     assert report.json()["report_json"]["metrics"] == {
         "iterations": 2,
-        "source_ask_tokens": 180,
-        "source_ask_estimated_cost_usd": 0.0124,
+        "source_ask_tokens": 220,
+        "source_ask_estimated_cost_usd": 0.0134,
         "report_generation_provider_tokens": 0,
         "report_generation_estimated_cost_usd": 0.0,
-        "total_tokens": 180,
-        "total_estimated_cost_usd": 0.0124,
+        "total_tokens": 220,
+        "total_estimated_cost_usd": 0.0134,
     }
     html = client.get(report.json()["html_url"]).text
     assert "Argus-validated Web Evidence" in html
@@ -459,7 +464,7 @@ def test_web_research_stops_after_one_targeted_follow_up_without_model_call(
                 estimated_cost_usd=0.007,
             )
 
-    class MustNotRunAnswerProvider:
+    class MustNotRunAnswerProvider(SupportingJudge):
         provider_name = "moonshot"
         model_name = "kimi-k2.6"
         deployment = Deployment.CLOUD
@@ -558,7 +563,7 @@ def test_hybrid_chinese_summary_uses_uploaded_document_without_required_framewor
                 estimated_cost_usd=0.007,
             )
 
-    class SummaryAnswerProvider:
+    class SummaryAnswerProvider(SupportingJudge):
         provider_name = "moonshot"
         model_name = "kimi-k2.6"
         deployment = Deployment.CLOUD

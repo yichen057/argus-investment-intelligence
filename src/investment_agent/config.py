@@ -97,6 +97,8 @@ class Settings:
     exa_highlight_max_characters: int = 2_000
     exa_search_cost_per_request: float = 0.007
     web_search_max_calls: int = 2
+    enable_semantic_verification: bool = True
+    semantic_judge_model: str | None = None
     tool_timeout_ms: int = 10_000
     tool_max_attempts: int = 3
     tool_retry_backoff_ms: int = 100
@@ -295,6 +297,10 @@ class Settings:
                 os.getenv("ARGUS_EXA_SEARCH_COST_PER_REQUEST", "0.007")
             ),
             web_search_max_calls=int(os.getenv("ARGUS_WEB_SEARCH_MAX_CALLS", "2")),
+            enable_semantic_verification=_truthy(
+                os.getenv("ARGUS_ENABLE_SEMANTIC_VERIFICATION"), default=True
+            ),
+            semantic_judge_model=os.getenv("ARGUS_SEMANTIC_JUDGE_MODEL") or None,
             tool_timeout_ms=int(os.getenv("ARGUS_TOOL_TIMEOUT_MS", "10000")),
             tool_max_attempts=int(os.getenv("ARGUS_TOOL_MAX_ATTEMPTS", "3")),
             tool_retry_backoff_ms=int(os.getenv("ARGUS_TOOL_RETRY_BACKOFF_MS", "100")),

@@ -1,3 +1,38 @@
+from __future__ import annotations
+
+import json
+
+from investment_agent.providers.types import ModelResponse
+
+
+class SupportingJudge:
+    """Test double for the semantic check: labels every claim the same way.
+
+    Subclasses provide provider_name, model_name, deployment, and serving_engine.
+    """
+
+    label = "supported"
+
+    def complete(self, *, system_instruction, prompt, max_tokens) -> ModelResponse:
+        del system_instruction, max_tokens
+        items = json.loads(prompt.split("\n", 1)[1])
+        return ModelResponse(
+            provider=self.provider_name,
+            model=self.model_name,
+            deployment=self.deployment,
+            serving_engine=self.serving_engine,
+            content=json.dumps(
+                [
+                    {"id": item["id"], "label": self.label, "reason": "test"}
+                    for item in items
+                ]
+            ),
+            prompt_tokens=30,
+            completion_tokens=10,
+            estimated_cost_usd=0.001,
+        )
+
+
 def write_minimal_text_pdf(path, text: str) -> None:
     escaped_text = (
         text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")

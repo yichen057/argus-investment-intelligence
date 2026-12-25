@@ -97,6 +97,15 @@ def generate_report(
         style_pack = StylePackDefinition.model_validate(raw_style_pack)
     else:
         style_pack = resolve_style_pack(session, style_pack_id)
+    if _semantic_check_failed(metadata):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Cannot generate a report because at least one claim is not supported "
+                "in meaning by the source it cites, or could not be checked. Review "
+                "the warning, then refine the question or choose a better source."
+            ),
+        )
     web_sources = metadata.get("web_sources")
     stored_answer = _stored_answer(session, run_id=source_run.id, metadata=metadata)
     if isinstance(web_sources, list) and web_sources and stored_answer:
@@ -295,6 +304,13 @@ def get_report_html(
             detail=f"Report not found: {report_id}",
         )
     return HTMLResponse(report.rendered_html or "")
+
+
+def _semantic_check_failed(metadata: dict[str, Any]) -> bool:
+    search = metadata.get("search")
+    review = search.get("semantic_verification") if isinstance(search, dict) else None
+    # Runs created before this check existed have no review and keep their old rules.
+    return isinstance(review, dict) and review.get("passed") is not True
 
 
 def _default_question(topic: str) -> str:

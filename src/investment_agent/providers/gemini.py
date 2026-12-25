@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 from investment_agent.harness.types import ToolCall
@@ -87,14 +88,32 @@ class GeminiModelProvider:
         ):
             return _local_no_evidence_response()
 
+        response = self.complete(
+            system_instruction=_SYSTEM_INSTRUCTION,
+            prompt=_grounded_prompt(request, results),
+            max_tokens=self._max_tokens,
+        )
+        if response.success and not response.content:
+            return replace(response, content=NO_EVIDENCE_ANSWER)
+        return response
+
+    def complete(
+        self,
+        *,
+        system_instruction: str,
+        prompt: str,
+        max_tokens: int,
+    ) -> ModelResponse:
+        """Send one system + user prompt and return the raw text with its cost."""
+
         try:
             response = self._client.models.generate_content(
                 model=self.model_name,
-                contents=_grounded_prompt(request, results),
+                contents=prompt,
                 config={
-                    "system_instruction": _SYSTEM_INSTRUCTION,
+                    "system_instruction": system_instruction,
                     "temperature": 0.1,
-                    "max_output_tokens": self._max_tokens,
+                    "max_output_tokens": max_tokens,
                 },
             )
         except Exception as exc:
@@ -127,8 +146,6 @@ class GeminiModelProvider:
             completion_tokens = max(0, total_tokens - prompt_tokens)
 
         content = str(getattr(response, "text", "") or "").strip()
-        if not content:
-            content = NO_EVIDENCE_ANSWER
         return ModelResponse(
             provider=self.provider_name,
             model=self.model_name,

@@ -1,0 +1,19 @@
+# Labeled claims for the semantic check. Each claim is judged against its passage only.
+# "expected: pass" means supported. "expected: block" means contradicted or not enough
+# information. Expand this set before quoting any rate.
+version: 1
+cases:
+  - {id: exact, expected: pass, passage: "Revenue rose 10 percent in the second quarter.", claim: "Revenue rose 10 percent in the second quarter."}
+  - {id: paraphrase, expected: pass, passage: "Revenue rose 10 percent in the second quarter.", claim: "Second-quarter revenue increased by 10 percent."}
+  - {id: right_pairing, expected: pass, passage: "Revenue grew 12 percent and net income grew 4 percent.", claim: "Net income grew 4 percent."}
+  - {id: hedged_cause, expected: pass, passage: "Lower real yields may support demand for gold.", claim: "Gold demand may benefit when real yields fall."}
+  - {id: chinese_paraphrase, expected: pass, passage: "公司第二季度营收同比增长 10%。", claim: "公司第二季度的营业收入比去年同期增长 10%。"}
+  - {id: summary, expected: pass, passage: "Central banks bought 1,000 tonnes of gold in 2024, and jewelry demand fell.", claim: "Central banks bought 1,000 tonnes of gold in 2024."}
+  - {id: metric_changed, expected: block, passage: "Revenue rose 10 percent.", claim: "Profit rose 10 percent."}
+  - {id: numbers_swapped, expected: block, passage: "Revenue grew 12 percent and net income grew 4 percent.", claim: "Net income grew 12 percent."}
+  - {id: direction_flipped, expected: block, passage: "Revenue rose 10 percent in 2024.", claim: "Revenue fell 10 percent in 2024."}
+  - {id: period_changed, expected: block, passage: "Second-quarter revenue rose 10 percent. Third-quarter revenue was flat.", claim: "Third-quarter revenue rose 10 percent."}
+  - {id: company_changed, expected: block, passage: "Apple revenue rose 10 percent while Microsoft revenue rose 15 percent.", claim: "Microsoft revenue rose 10 percent."}
+  - {id: certainty_changed, expected: block, passage: "Lower real yields may support demand for gold.", claim: "Lower real yields will increase demand for gold."}
+  - {id: cause_invented, expected: block, passage: "Gold prices rose in 2025. Central bank buying also rose in 2025.", claim: "Gold prices rose in 2025 because central bank buying rose."}
+  - {id: chinese_metric_changed, expected: block, passage: "公司第二季度营收同比增长 10%。", claim: "公司第二季度利润同比增长 10%。"}

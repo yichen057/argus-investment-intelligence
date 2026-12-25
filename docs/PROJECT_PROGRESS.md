@@ -6,6 +6,29 @@ remaining gaps. Keep resume claims tied to what is actually implemented here.
 Detailed interview questions and answers are maintained in
 `docs/INTERVIEW_QA.md`.
 
+## 2026-12-24 — Semantic claim verification
+
+- After the rule-based citation check passes, one extra model call now asks whether each
+  claim is supported by only the passages it cites. Labels are `supported`,
+  `contradicted`, and `not_enough_information`.
+- Anything except `supported` shows a warning and blocks the report. A failed call or an
+  unreadable verdict also counts as unverified, never as a pass.
+- The judge can only lower a claim's status. It cannot rescue a claim that failed the
+  citation, number, or word rules.
+- It runs only when a cloud model wrote the answer. Local extracts copy source sentences,
+  and non-public questions still make no external call.
+- The judge is the selected answer model unless `ARGUS_SEMANTIC_JUDGE_MODEL` names another
+  configured model. `ARGUS_ENABLE_SEMANTIC_VERIFICATION=false` turns the check off. The
+  call is included in the usage ledger, Run tokens, and Run cost.
+- First live run (2026-12-24, `deepseek/deepseek-v4-flash`): 0 of 8 wrong claims missed and
+  0 of 6 correct claims flagged, for an estimated `$0.000256`. This is a 14-case smoke
+  test: the cases are short, cover the same error types the prompt names, and were judged
+  in one run. Do not quote it as an accuracy rate.
+- Known limits: a model judging its own answer can share its blind spots; portfolio market
+  analysis does not use this check; completeness (a missing reason) is still not checked.
+- Run the labeled cases again with:
+  `python -m investment_agent.evaluation.semantic_cli --model deepseek/deepseek-v4-flash`.
+
 ## 2026-07-22 — Kafka audit/metrics closed loop
 
 - Preserved the pre-Kafka Robinhood/Market Data/Heatmap/Profile/Portfolio checkpoint in commit

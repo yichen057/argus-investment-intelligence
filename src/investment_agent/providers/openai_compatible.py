@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -84,16 +85,31 @@ class OpenAICompatibleModelProvider:
         ):
             return _local_no_evidence_response()
 
-        payload = {
+        response = self.complete(
+            system_instruction=_SYSTEM_INSTRUCTION,
+            prompt=_grounded_prompt(request, results),
+            max_tokens=self._max_tokens,
+        )
+        if response.success and not response.content:
+            return replace(response, content=NO_EVIDENCE_ANSWER)
+        return response
+
+    def complete(
+        self,
+        *,
+        system_instruction: str,
+        prompt: str,
+        max_tokens: int,
+    ) -> ModelResponse:
+        """Send one system + user prompt and return the raw text with its cost."""
+
+        payload: dict[str, Any] = {
             "model": self.model_name,
             "messages": [
-                {"role": "system", "content": _SYSTEM_INSTRUCTION},
-                {
-                    "role": "user",
-                    "content": _grounded_prompt(request, results),
-                },
+                {"role": "system", "content": system_instruction},
+                {"role": "user", "content": prompt},
             ],
-            "max_tokens": self._max_tokens,
+            "max_tokens": max_tokens,
         }
         if self.provider_name in {"deepseek", "moonshot"}:
             payload["thinking"] = {"type": "disabled"}
@@ -120,7 +136,7 @@ class OpenAICompatibleModelProvider:
         completion_tokens = int(usage.get("completion_tokens") or 0)
         choices = response.get("choices") or []
         message = choices[0].get("message", {}) if choices else {}
-        content = str(message.get("content") or "").strip() or NO_EVIDENCE_ANSWER
+        content = str(message.get("content") or "").strip()
         return ModelResponse(
             provider=self.provider_name,
             model=self.model_name,

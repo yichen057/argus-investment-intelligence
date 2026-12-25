@@ -26,6 +26,12 @@ from investment_agent.research.claims import (
     GeneratedClaim,
     generate_structured_claims,
 )
+from investment_agent.research.semantic import (
+    SemanticJudge,
+    record_semantic_call,
+    skipped_review,
+    verify_claims_semantically,
+)
 from investment_agent.repositories import (
     AgentRunCreate,
     AgentRunRepository,
@@ -124,6 +130,7 @@ class WebResearchWorkflow:
         document_id: int | None,
         method_documents: tuple[CompiledMethodDocument, ...] = (),
         max_search_calls: int = 2,
+        semantic_judge: SemanticJudge | None = None,
     ) -> WebResearchResult:
         if evidence_scope not in {"web", "hybrid"}:
             raise ValueError(
@@ -403,25 +410,52 @@ class WebResearchWorkflow:
             normalized_answer,
             allowed_citation_ids=accepted_citation_ids,
         )
+        claim_evidence = tuple(
+            ClaimEvidence(
+                citation_id=str(row["citation_id"]),
+                text=str(row.get("supported_passage") or row.get("text") or ""),
+                display_name=str(row.get("title") or row.get("source_uri") or "source"),
+                evidence_id=(
+                    row.get("evidence_item_id")
+                    if isinstance(row.get("evidence_item_id"), int)
+                    else None
+                ),
+                structured_numeric=row.get("source_type") == "csv",
+            )
+            for row in accepted_rows
+            if isinstance(row.get("citation_id"), str)
+        )
         claims = generate_structured_claims(
             answer=normalized_answer,
             require_explicit_citations=True,
-            evidence=tuple(
-                ClaimEvidence(
-                    citation_id=str(row["citation_id"]),
-                    text=str(row.get("supported_passage") or row.get("text") or ""),
-                    display_name=str(row.get("title") or row.get("source_uri") or "source"),
-                    evidence_id=(
-                        row.get("evidence_item_id")
-                        if isinstance(row.get("evidence_item_id"), int)
-                        else None
-                    ),
-                    structured_numeric=row.get("source_type") == "csv",
-                )
-                for row in accepted_rows
-                if isinstance(row.get("citation_id"), str)
-            ),
+            evidence=claim_evidence,
         )
+        prompt_tokens = response.prompt_tokens
+        completion_tokens = response.completion_tokens
+        model_cost = response.estimated_cost_usd
+        if semantic_judge is None:
+            semantic_review = skipped_review("disabled")
+        elif citation_status != "validated":
+            semantic_review = skipped_review("citation_validation_failed")
+        else:
+            judge_started = perf_counter()
+            claims, semantic_review = verify_claims_semantically(
+                claims,
+                evidence=claim_evidence,
+                judge=semantic_judge,
+            )
+            record_semantic_call(
+                self._repository,
+                run_id=run.id,
+                review=semantic_review,
+                latency_ms=_elapsed_ms(judge_started),
+            )
+            if semantic_review.response is not None:
+                prompt_tokens += semantic_review.response.prompt_tokens
+                completion_tokens += semantic_review.response.completion_tokens
+                model_cost += semantic_review.response.estimated_cost_usd
+                total_cost = round(search_cost + model_cost, 10)
+        search_metadata["semantic_verification"] = semantic_review.metadata()
         claims_supported = bool(claims) and all(
             claim.verification.status == "supported" for claim in claims
         )
@@ -442,7 +476,7 @@ class WebResearchWorkflow:
         self._repository.update_run(
             run.id,
             status="complete",
-            total_tokens=response.prompt_tokens + response.completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
             total_estimated_cost_usd=total_cost,
             metadata={
                 **run.metadata_json,
@@ -454,7 +488,7 @@ class WebResearchWorkflow:
                 "search": search_metadata,
                 "citation_status": citation_status,
                 "claims": _claim_metadata(claims),
-                "model_estimated_cost_usd": response.estimated_cost_usd,
+                "model_estimated_cost_usd": model_cost,
                 "search_estimated_cost_usd": search_cost,
             },
         )
@@ -470,9 +504,9 @@ class WebResearchWorkflow:
             search=search_metadata,
             answer_provider=response.provider,
             answer_model=response.model,
-            prompt_tokens=response.prompt_tokens,
-            completion_tokens=response.completion_tokens,
-            model_estimated_cost_usd=response.estimated_cost_usd,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            model_estimated_cost_usd=model_cost,
             search_estimated_cost_usd=search_cost,
             total_estimated_cost_usd=total_cost,
             citation_status=citation_status,

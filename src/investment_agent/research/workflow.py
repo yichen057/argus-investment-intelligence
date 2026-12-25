@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
+from time import perf_counter
 
 from sqlalchemy.orm import Session
 
@@ -19,19 +20,35 @@ from investment_agent.providers import (
     GeminiModelProvider,
     OpenAICompatibleModelProvider,
 )
-from investment_agent.providers.types import ModelProvider
-from investment_agent.repositories import DocumentRepository
-from investment_agent.research.claims import ClaimGenerator, GeneratedClaim
+from investment_agent.providers.types import Deployment, ModelProvider
+from investment_agent.repositories import (
+    AgentRunRepository,
+    DocumentRepository,
+)
+from investment_agent.research.claims import (
+    ClaimEvidence,
+    ClaimGenerator,
+    GeneratedClaim,
+)
 from investment_agent.research.critic import (
     CriticReview,
     EvidenceCritic,
     include_claim_verification,
+)
+from investment_agent.research.semantic import (
+    SemanticJudge,
+    record_semantic_call,
+    verify_claims_semantically,
 )
 from investment_agent.retrieval import (
     RETRIEVE_EVIDENCE_TOOL,
     make_retrieve_evidence_tool,
 )
 from investment_agent.retrieval.policy import EvidenceSlotSpec
+
+
+class SemanticJudgeConfigurationError(RuntimeError):
+    """The configured semantic judge model cannot be used."""
 
 
 @dataclass(frozen=True)
@@ -86,13 +103,16 @@ class LocalResearchWorkflow:
             ),
         )
 
+        answer_provider = self.model_provider(
+            sensitivity=sensitivity,
+            selection_mode=selection_mode,
+            requested_model=requested_model,
+        )
+        # Resolve the judge first so a bad setting fails before any paid call.
+        semantic_judge = self.semantic_judge(answer_provider)
         agent_result = AgentLoop(
             self._session,
-            self.model_provider(
-                sensitivity=sensitivity,
-                selection_mode=selection_mode,
-                requested_model=requested_model,
-            ),
+            answer_provider,
             registry,
         ).run(
             objective=query,
@@ -111,12 +131,98 @@ class LocalResearchWorkflow:
             answer=agent_result.answer,
             sources=agent_result.sources,
         )
+        if semantic_judge is not None and claims:
+            agent_result, claims = self._check_meaning(
+                agent_result, claims=claims, judge=semantic_judge
+            )
         critic = include_claim_verification(critic, claims)
         return ResearchWorkflowResult(
             agent_result=agent_result,
             critic=critic,
             claims=claims,
         )
+
+    def semantic_judge(self, answer_provider: ModelProvider) -> SemanticJudge | None:
+        """Return the judge model, or None when no semantic check is needed.
+
+        The local extractor copies source sentences, so only cloud answers need it.
+        By default the user's selected model is the judge: Argus never sends data to a
+        second provider unless ARGUS_SEMANTIC_JUDGE_MODEL names one.
+        """
+
+        if (
+            not self._settings.enable_semantic_verification
+            or answer_provider.deployment is not Deployment.CLOUD
+        ):
+            return None
+        judge: object = answer_provider
+        if self._settings.semantic_judge_model:
+            judge = self.model_provider(
+                sensitivity="public",
+                selection_mode="manual",
+                requested_model=self._settings.semantic_judge_model,
+            )
+        if not callable(getattr(judge, "complete", None)):
+            raise SemanticJudgeConfigurationError(
+                "ARGUS_SEMANTIC_JUDGE_MODEL must name a configured Gemini, DeepSeek, "
+                "or Kimi model."
+            )
+        return judge  # type: ignore[return-value]
+
+    def _check_meaning(
+        self,
+        agent_result: AgentLoopResult,
+        *,
+        claims: tuple[GeneratedClaim, ...],
+        judge: SemanticJudge,
+    ) -> tuple[AgentLoopResult, tuple[GeneratedClaim, ...]]:
+        started = perf_counter()
+        claims, review = verify_claims_semantically(
+            claims,
+            evidence=tuple(
+                ClaimEvidence(
+                    citation_id=f"E{source.evidence_id}",
+                    text=source.excerpt,
+                    display_name=source.display_name,
+                    evidence_id=source.evidence_id,
+                )
+                for source in agent_result.sources
+            ),
+            judge=judge,
+        )
+        repository = AgentRunRepository(self._session)
+        tokens, cost = record_semantic_call(
+            repository,
+            run_id=agent_result.run_id,
+            review=review,
+            latency_ms=int((perf_counter() - started) * 1000),
+        )
+        agent_result = replace(
+            agent_result,
+            total_tokens=agent_result.total_tokens + tokens,
+            total_estimated_cost_usd=agent_result.total_estimated_cost_usd + cost,
+        )
+        run = repository.get_run(agent_result.run_id)
+        if run is not None:
+            metadata = dict(run.metadata_json or {})
+            search = dict(metadata.get("search") or {})
+            search["semantic_verification"] = review.metadata()
+            gate = search.get("evidence_gate")
+            if isinstance(gate, dict):
+                search["evidence_gate"] = {
+                    **gate,
+                    "report_eligible": bool(
+                        gate.get("report_eligible") and review.passed
+                    ),
+                }
+            repository.update_run(
+                run.id,
+                status=run.status,
+                total_tokens=agent_result.total_tokens,
+                total_estimated_cost_usd=agent_result.total_estimated_cost_usd,
+                metadata={**metadata, "search": search},
+            )
+        return agent_result, claims
 
     def model_provider(
         self,

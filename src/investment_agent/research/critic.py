@@ -9,6 +9,19 @@ from investment_agent.research.quality import (
     is_no_evidence_answer,
     looks_incomplete_answer,
 )
+from investment_agent.research.semantic import (
+    SEMANTIC_CHECK_INCOMPLETE,
+    SEMANTIC_CONTRADICTED,
+    SEMANTIC_NOT_ENOUGH_INFORMATION,
+)
+
+_SEMANTIC_MESSAGES = {
+    SEMANTIC_CONTRADICTED: "conflicts with the source it cites",
+    SEMANTIC_NOT_ENOUGH_INFORMATION: "is not supported by the source it cites",
+    SEMANTIC_CHECK_INCOMPLETE: (
+        "could not be checked for meaning, so compare it with the source"
+    ),
+}
 
 
 class EvidenceLike(Protocol):
@@ -118,6 +131,21 @@ class EvidenceCritic:
         return CriticReview(status="passed", findings=())
 
 
+def claim_warning_message(claim: GeneratedClaim) -> str:
+    """Explain one failed claim in a sentence the user can act on."""
+
+    for finding in claim.verification.findings:
+        if finding in _SEMANTIC_MESSAGES:
+            return (
+                f"{claim.claim_key} {_SEMANTIC_MESSAGES[finding]}: "
+                f"“{claim.claim_text}”"
+            )
+    return (
+        f"{claim.claim_key} is {claim.verification.status}: "
+        f"{', '.join(claim.verification.findings)}."
+    )
+
+
 def include_claim_verification(
     review: CriticReview,
     claims: tuple[GeneratedClaim, ...],
@@ -129,10 +157,7 @@ def include_claim_verification(
         CriticFinding(
             code="claim_citation_not_supported",
             severity="warning",
-            message=(
-                f"{claim.claim_key} is {claim.verification.status}: "
-                f"{', '.join(claim.verification.findings)}."
-            ),
+            message=claim_warning_message(claim),
         )
         for claim in failed
     )

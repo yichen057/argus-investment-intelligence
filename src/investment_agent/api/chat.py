@@ -21,7 +21,11 @@ from investment_agent.method_documents import (
     combined_method_slots,
 )
 from investment_agent.research.claims import GeneratedClaim
-from investment_agent.research.workflow import LocalResearchWorkflow
+from investment_agent.research.critic import claim_warning_message
+from investment_agent.research.workflow import (
+    LocalResearchWorkflow,
+    SemanticJudgeConfigurationError,
+)
 from investment_agent.research.web import WebResearchError, WebResearchWorkflow
 from investment_agent.repositories import (
     AgentRunRepository,
@@ -280,6 +284,8 @@ def query_chat(
             style_context=combined_method_context(style_pack, method_documents),
             method_slots=combined_method_slots(style_pack, method_documents),
         )
+    except SemanticJudgeConfigurationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except EmbeddingQuotaExceededError as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -508,6 +514,12 @@ def _query_web_research(
         requested_model=request.requested_model,
     )
     try:
+        semantic_judge = LocalResearchWorkflow(
+            session, settings=settings
+        ).semantic_judge(answer_provider)
+    except SemanticJudgeConfigurationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
         result = WebResearchWorkflow(session).run(
             query=request.query,
             search_provider=search_provider,
@@ -519,6 +531,7 @@ def _query_web_research(
             as_of_date=request.as_of_date,
             document_id=request.document_id,
             max_search_calls=settings.web_search_max_calls,
+            semantic_judge=semantic_judge,
         )
     except WebResearchError as exc:
         # Failed external calls are still audit and cost events. Persist the failed
@@ -787,10 +800,7 @@ def _web_critic(
                 ChatCriticFinding(
                     code="claim_citation_not_supported",
                     severity="warning",
-                    message=(
-                        f"{claim.claim_key} is {claim.verification.status}: "
-                        f"{', '.join(claim.verification.findings)}."
-                    ),
+                    message=claim_warning_message(claim),
                 )
                 for claim in unsupported
             ],
