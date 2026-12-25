@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import webbrowser
+from contextlib import asynccontextmanager
 from typing import Mapping
-from urllib.parse import parse_qs, urlparse
 
 from investment_agent.integrations.robinhood.capabilities import (
     ROBINHOOD_PENDING_REVIEW_TOOLS,
@@ -14,6 +13,10 @@ from investment_agent.integrations.robinhood.capabilities import (
 from investment_agent.integrations.robinhood.contracts import (
     ProviderError,
     ProviderErrorCode,
+)
+from investment_agent.integrations.robinhood.oauth_callback import (
+    CALLBACK_URI,
+    receive_callback,
 )
 
 
@@ -96,33 +99,27 @@ class RobinhoodMcpOAuthTransport:
             ) from exc
 
         storage = _KeyringTokenStorage(self._keyring_service)
+        authorization_url: str | None = None
 
         async def handle_redirect(auth_url: str) -> None:
+            nonlocal authorization_url
             if not self._interactive_auth:
                 raise RuntimeError(
                     "Robinhood authorization is required. Stop the Sidecar and run "
                     "`argus-robinhood-sidecar authorize` in a terminal."
                 )
-            print("Open this Robinhood authorization URL in your browser:")
-            print(auth_url)
-            webbrowser.open(auth_url)
+            authorization_url = auth_url
 
         async def handle_callback() -> tuple[str, str | None]:
-            if not self._interactive_auth:
+            if not self._interactive_auth or not authorization_url:
                 raise RuntimeError("Interactive Robinhood authorization is disabled.")
-            callback_url = input(
-                "After Robinhood redirects, paste the full localhost callback URL: "
-            ).strip()
-            params = parse_qs(urlparse(callback_url).query)
-            if not params.get("code"):
-                raise RuntimeError("The callback URL did not contain an OAuth code.")
-            return params["code"][0], params.get("state", [None])[0]
+            return await receive_callback(authorization_url)
 
         oauth = OAuthClientProvider(
             server_url=self._server_url,
             client_metadata=OAuthClientMetadata(
                 client_name="Argus read-only Robinhood Sidecar",
-                redirect_uris=[AnyUrl("http://127.0.0.1:8766/callback")],
+                redirect_uris=[AnyUrl(CALLBACK_URI)],
                 grant_types=["authorization_code", "refresh_token"],
                 response_types=["code"],
             ),
@@ -131,37 +128,17 @@ class RobinhoodMcpOAuthTransport:
             callback_handler=handle_callback,
         )
 
-        class _SessionContext:
-            def __init__(self) -> None:
-                self._http_context = None
-                self._transport_context = None
-                self._session_context = None
-
-            async def __aenter__(inner_self):
-                inner_self._http_context = httpx.AsyncClient(
-                    auth=oauth,
-                    follow_redirects=True,
-                )
-                client = await inner_self._http_context.__aenter__()
-                inner_self._transport_context = streamable_http_client(
-                    self._server_url,
-                    http_client=client,
-                )
-                read, write, _ = await inner_self._transport_context.__aenter__()
-                inner_self._session_context = ClientSession(read, write)
-                session = await inner_self._session_context.__aenter__()
+        @asynccontextmanager
+        async def open_session():
+            async with (
+                httpx.AsyncClient(auth=oauth, follow_redirects=True) as client,
+                streamable_http_client(self._server_url, http_client=client) as streams,
+                ClientSession(streams[0], streams[1]) as session,
+            ):
                 await session.initialize()
-                return session
+                yield session
 
-            async def __aexit__(inner_self, exc_type, exc, tb):
-                if inner_self._session_context is not None:
-                    await inner_self._session_context.__aexit__(exc_type, exc, tb)
-                if inner_self._transport_context is not None:
-                    await inner_self._transport_context.__aexit__(exc_type, exc, tb)
-                if inner_self._http_context is not None:
-                    await inner_self._http_context.__aexit__(exc_type, exc, tb)
-
-        return _SessionContext()
+        return open_session()
 
 
 class _KeyringTokenStorage:

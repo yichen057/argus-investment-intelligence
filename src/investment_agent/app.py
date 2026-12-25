@@ -15,6 +15,7 @@ from investment_agent.api.portfolio import router as portfolio_router
 from investment_agent.api.profile import router as profile_router
 from investment_agent.api.reports import router as reports_router
 from investment_agent.api.runs import router as runs_router
+from investment_agent.api.startup_sync import configure_startup_sync
 from investment_agent.api.style_packs import router as style_packs_router
 from investment_agent.config import Settings, get_settings
 from investment_agent.integrations.robinhood import RobinhoodSidecarHttpClient
@@ -39,6 +40,7 @@ class HealthResponse(BaseModel):
     unified_etf_universe_enabled: bool
     robinhood_enabled: bool
     robinhood_sidecar_configured: bool
+    robinhood_startup_sync: str
     market_data_provider_code: str
     market_data_provider: str
 
@@ -76,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     engine = make_engine(resolved_settings)
     app.state.engine = engine
     app.state.session_factory = make_session_factory(engine)
+    configure_startup_sync(app)
     app.state.cache_store = make_cache_store(resolved_settings.redis_url)
     app.state.job_queue = (
         RedisJobQueue(resolved_settings.redis_url)
@@ -120,6 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ),
             robinhood_enabled=resolved_settings.enable_robinhood,
             robinhood_sidecar_configured=bool(app.state.robinhood_gateway),
+            robinhood_startup_sync=app.state.robinhood_startup_sync,
             market_data_provider_code=(
                 resolved_settings.market_data_provider_code
             ),

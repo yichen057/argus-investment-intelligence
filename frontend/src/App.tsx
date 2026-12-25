@@ -248,6 +248,7 @@ type ReportResponse = {
 type PortfolioSummaryResponse = {
   total_value: number;
   as_of_date: string | null;
+  robinhood_last_synced_at: string | null;
   positions: PortfolioPosition[];
   allocation: AllocationSlice[];
   concentration_flags: ConcentrationFlag[];
@@ -1209,6 +1210,8 @@ function App() {
     useState<RequestState>({ status: "idle" });
   const [robinhoodEnabled, setRobinhoodEnabled] = useState(false);
   const [robinhoodSidecarConfigured, setRobinhoodSidecarConfigured] = useState(false);
+  const [startupSync, setStartupSync] =
+    useState<"checking" | "disabled" | "pending" | "success" | "failed">("checking");
   const [portfolioSummary, setPortfolioSummary] =
     useState<PortfolioSummaryResponse | null>(null);
   const [marketMap, setMarketMap] = useState<MarketMapResponse | null>(null);
@@ -1241,7 +1244,8 @@ function App() {
   useEffect(() => {
     const controller = new AbortController();
 
-    fetch(`${apiBaseUrl}/health`, { signal: controller.signal })
+    let timer: number | undefined;
+    const checkHealth = () => fetch(`${apiBaseUrl}/health`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
@@ -1253,7 +1257,21 @@ function App() {
           etf_selection_engine: EtfSelectionEngine;
           robinhood_enabled: boolean;
           robinhood_sidecar_configured: boolean;
+          robinhood_startup_sync?: "disabled" | "pending" | "success" | "failed";
         };
+        if (controller.signal.aborted) return;
+        const sync = payload.robinhood_startup_sync ?? "disabled";
+        setStartupSync(sync);
+        if (sync === "pending") {
+          setRobinhoodSyncState({ status: "loading", message: "Syncing Robinhood positions at startup…" });
+          timer = window.setTimeout(checkHealth, 2000);
+        } else if (sync === "failed") {
+          setRobinhoodSyncState({ status: "error", message: "Startup sync failed. Saved holdings are unchanged. Use Refresh positions to retry." });
+        } else if (sync === "success") {
+          setRobinhoodSyncState({ status: "success", message: "Robinhood positions synced at startup." });
+        } else {
+          setRobinhoodSyncState({ status: "idle" });
+        }
         setEtfSelectionEngine(payload.etf_selection_engine);
         setRobinhoodEnabled(payload.robinhood_enabled);
         setRobinhoodSidecarConfigured(payload.robinhood_sidecar_configured);
@@ -1267,9 +1285,15 @@ function App() {
           return;
         }
         setHealth({ status: "error", detail: error.message });
+        setStartupSync("disabled");
+        setRobinhoodSyncState({ status: "idle" });
       });
 
-    return () => controller.abort();
+    void checkHealth();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, []);
 
   const refreshDocuments = async () => {
@@ -1343,12 +1367,16 @@ function App() {
   };
 
   useEffect(() => {
+    if (startupSync === "checking" || startupSync === "pending") return;
     refreshMarketMap().catch(() => {
       setMarketMap(null);
       refreshPortfolioSummary().catch(() => {
         setPortfolioSummary(null);
       });
     });
+  }, [startupSync]);
+
+  useEffect(() => {
     fetchJson<ProfileResponse>("/profile")
       .then((payload) => {
         setProfileResult(payload);
@@ -2942,6 +2970,7 @@ function PortfolioWorkspace({
 }) {
   const uploading = portfolioState.status === "loading";
   const syncingRobinhood = robinhoodSyncState.status === "loading";
+  const lastSynced = summary?.robinhood_last_synced_at;
   const analyzingMarket = marketAnalysisState.status === "loading";
   const usesModelCandidateSelection = etfSelectionEngine === "model";
   const marketModels = modelOptions.filter((option) => option.supports_market_search);
@@ -3058,18 +3087,33 @@ function PortfolioWorkspace({
             <span className="eyebrow">Optional live source · 可选实时来源</span>
             <strong>Robinhood Investments</strong>
             <small>
-              Manual, read-only refresh. Argus cannot place, modify, review, or cancel orders.
+              Read-only access. Argus cannot place, modify, review, or cancel orders.
             </small>
           </div>
-          <button
-            type="button"
-            className="secondary-action"
-            disabled={syncingRobinhood || !robinhoodSidecarConfigured}
-            onClick={onSyncRobinhood}
-          >
-            {syncingRobinhood ? <Loader2 className="spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
-            <span>{syncingRobinhood ? "Refreshing" : "Refresh positions"}</span>
-          </button>
+          <div className="robinhood-refresh">
+            <small aria-live="polite">
+              Last synced
+              {lastSynced ? (
+                <time dateTime={lastSynced}>
+                  {new Date(lastSynced).toLocaleString(undefined, {
+                    year: "numeric", month: "short", day: "numeric",
+                    hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short"
+                  })}
+                </time>
+              ) : (
+                <span>{summary ? "Not yet synced" : "—"}</span>
+              )}
+            </small>
+            <button
+              type="button"
+              className="secondary-action"
+              disabled={syncingRobinhood || !robinhoodSidecarConfigured}
+              onClick={onSyncRobinhood}
+            >
+              {syncingRobinhood ? <Loader2 className="spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
+              <span>{syncingRobinhood ? "Refreshing" : "Refresh positions"}</span>
+            </button>
+          </div>
           {!robinhoodSidecarConfigured && (
             <p>Robinhood is enabled, but the local read-only Sidecar is not configured.</p>
           )}

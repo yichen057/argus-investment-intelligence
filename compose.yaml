@@ -33,6 +33,7 @@ services:
       ARGUS_ENABLE_GMAIL: "false"
       ARGUS_ENABLE_EXTERNAL_MARKET_DATA: "${ARGUS_ENABLE_EXTERNAL_MARKET_DATA:-false}"
       ARGUS_ENABLE_ROBINHOOD: "${ARGUS_ENABLE_ROBINHOOD:-false}"
+      ARGUS_ROBINHOOD_SYNC_ON_STARTUP: "${ARGUS_ROBINHOOD_SYNC_ON_STARTUP:-false}"
       ARGUS_MARKET_DATA_PROVIDER: "${ARGUS_MARKET_DATA_PROVIDER:-01}"
       ARGUS_ENABLE_MARKET_HEATMAP: "${ARGUS_ENABLE_MARKET_HEATMAP:-false}"
       ARGUS_ENABLE_UNIFIED_ETF_UNIVERSE: "${ARGUS_ENABLE_UNIFIED_ETF_UNIVERSE:-false}"
@@ -102,6 +103,9 @@ services:
       ARGUS_DOCUMENT_UPLOAD_ROOT: "${ARGUS_DOCUMENT_UPLOAD_ROOT:-/app/data/uploads}"
     ports:
       - "8000:8000"
+    # Survives Uvicorn reloads, cleared on container stop (no portfolio data).
+    tmpfs:
+      - /run/argus
     volumes:
       - ./src:/app/src
       - ./docs:/app/docs:ro

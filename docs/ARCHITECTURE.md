@@ -313,7 +313,7 @@ cost, and implementation exit criteria.
 ```text
 PortfolioSource
 ├── FileUploadSource          default / offline / privacy-first
-└── RobinhoodMcpSource        optional / typed Sidecar / manual refresh
+└── RobinhoodMcpSource        optional / typed Sidecar / manual or opt-in startup sync
 
 MarketDataSource
 ├── RobinhoodMarketData       provider code 01

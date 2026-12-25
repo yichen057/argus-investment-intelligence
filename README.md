@@ -93,9 +93,10 @@ curl http://localhost:8000/chat/models
    `examples/research/gold_macro_indicators.csv`.
 3. Ask: `How did gold return, real yield, ETF flows, and central-bank demand trend?`
 4. Generate the cited HTML report.
-5. Open **Invest Suggestions**. If the optional read-only Robinhood Sidecar is
-   configured, click **Refresh positions** to sync holdings directly. Otherwise,
-   import `examples/portfolio/holdings_sample.csv` as an offline demo.
+5. Open **Invest Suggestions** and import `examples/portfolio/holdings_sample.csv`
+   for an offline demo. For [read-only Robinhood setup](docs/LOCAL_RUNBOOK.md#robinhood-setup),
+   choose **Refresh positions** or opt into one sync per backend start.
+   **Last synced** shows the last successful import in your local time.
 
 Choose an external provider only when you intend to send the accepted
 research context to that provider.

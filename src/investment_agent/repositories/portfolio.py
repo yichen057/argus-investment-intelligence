@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
 from sqlalchemy import delete, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from investment_agent.storage.models import (
     PortfolioPosition,
@@ -188,9 +188,15 @@ class PortfolioRepository:
     def list_positions(self) -> list[PortfolioPosition]:
         records = list(
             self._session.scalars(
-                select(PortfolioPosition).order_by(
-                    PortfolioPosition.market_value.desc()
+                select(PortfolioPosition)
+                .options(
+                    joinedload(PortfolioPosition.snapshot).load_only(
+                        PortfolioSnapshot.created_at,
+                        PortfolioSnapshot.is_active,
+                        PortfolioSnapshot.status,
+                    )
                 )
+                .order_by(PortfolioPosition.market_value.desc())
             )
         )
         return _merge_source_positions(records)

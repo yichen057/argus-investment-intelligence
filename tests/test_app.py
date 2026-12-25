@@ -21,6 +21,7 @@ def test_health_endpoint_returns_service_status(monkeypatch) -> None:
         "unified_etf_universe_enabled": False,
         "robinhood_enabled": False,
         "robinhood_sidecar_configured": False,
+        "robinhood_startup_sync": "disabled",
         "market_data_provider_code": "01",
         "market_data_provider": "Robinhood Market Data",
     }

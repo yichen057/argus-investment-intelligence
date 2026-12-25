@@ -6,7 +6,7 @@ only the constraints a new user must understand before running Argus.
 
 - V1 is a local-first demo. File upload remains the complete default workflow.
   Robinhood now has an optional local OAuth Sidecar, read-only tool allowlist, sync endpoint,
-  source-aware snapshots, and manual refresh UI. Live acceptance still requires the user to
+  source-aware snapshots, manual refresh and opt-in startup sync. Users must
   authorize the Argus Sidecar and approve the captured Schema manifest. Gmail remains
   unconnected.
 - ChatGPT account/app connections, including any finance or banking connection,

@@ -4,7 +4,7 @@ Status: Phase A deterministic evidence-backed ranking and audit are implemented.
 The provider-neutral PortfolioSource, MarketDataSource, Heatmap contracts,
 source-aware snapshots, and uploaded-snapshot fallback are implemented. Robinhood now has a
 local OAuth MCP Sidecar, live capability-fingerprint gate, typed positions/quotes boundary, and
-manual refresh UI. OHLCV remains disabled pending live Schema approval. Independent
+manual or opt-in startup sync. OHLCV is disabled by default. Independent
 Twelve Data, Alpha Vantage, and Massive transports, the temporal catalog, and licensed
 fund metadata remain planned.
 

@@ -49,6 +49,7 @@ class Settings:
     robinhood_sidecar_url: str | None = None
     robinhood_sidecar_token: str | None = None
     robinhood_enable_historicals: bool = False
+    robinhood_sync_on_startup: bool = False
     model_provider: str = "auto"
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-3.1-flash-lite"
@@ -150,6 +151,9 @@ class Settings:
             enable_cloud_services=_truthy(os.getenv("ARGUS_ENABLE_CLOUD_SERVICES")),
             enable_gmail=_truthy(os.getenv("ARGUS_ENABLE_GMAIL")),
             enable_robinhood=_truthy(os.getenv("ARGUS_ENABLE_ROBINHOOD")),
+            robinhood_sync_on_startup=_truthy(
+                os.getenv("ARGUS_ROBINHOOD_SYNC_ON_STARTUP")
+            ),
             default_model_selection_mode=os.getenv(
                 "ARGUS_MODEL_SELECTION_MODE", "auto"
             ),

@@ -29,6 +29,7 @@ from investment_agent.method_documents import combined_method_context
 from investment_agent.integrations.robinhood import (
     ProviderError,
     ProviderErrorCode,
+    RobinhoodReadOnlyGateway,
 )
 from investment_agent.market_data import (
     MarketDataBatch,
@@ -399,6 +400,7 @@ class RecommendationContextResponse(BaseModel):
 class PortfolioSummaryResponse(BaseModel):
     total_value: float
     as_of_date: date | None
+    robinhood_last_synced_at: datetime | None
     positions: list[PortfolioPositionResponse]
     allocation: list[AllocationSliceResponse]
     concentration_flags: list[ConcentrationFlagResponse]
@@ -664,6 +666,15 @@ def sync_robinhood_portfolio(
                 "read-only MCP connection before syncing positions."
             ),
         )
+    if http_request.app.state.robinhood_startup_sync == "pending":
+        raise HTTPException(status_code=409, detail="Startup sync is in progress.")
+    return import_robinhood_positions(gateway, session)
+
+
+def import_robinhood_positions(
+    gateway: RobinhoodReadOnlyGateway, session: Session
+) -> PortfolioUploadResponse:
+    """Share validation and atomic source replacement across both refresh paths."""
     try:
         snapshot = RobinhoodMcpSource(gateway).load()
     except ProviderError as exc:
@@ -1186,8 +1197,26 @@ def _summary_response(
     sorted_records = sorted(
         records, key=lambda record: record.market_value, reverse=True
     )
+    # Use the saved snapshot behind these exact rows, not the holding date,
+    # a market quote timestamp or the time the browser requested this summary.
+    last_synced = max(
+        (
+            record.snapshot.created_at
+            for record in records
+            if record.source_key == RobinhoodMcpSource.source_key
+            and record.source_scope == "investments"
+            and record.snapshot is not None
+            and record.snapshot.is_active
+            and record.snapshot.status == "complete"
+        ),
+        default=None,
+    )
+    if last_synced is not None and last_synced.tzinfo is None:
+        # SQLite returns its UTC CURRENT_TIMESTAMP without a timezone.
+        last_synced = last_synced.replace(tzinfo=timezone.utc)
     return PortfolioSummaryResponse(
         total_value=summary.total_value,
+        robinhood_last_synced_at=last_synced,
         as_of_date=summary.recommendation_context.portfolio_as_of_date,
         positions=[
             PortfolioPositionResponse(

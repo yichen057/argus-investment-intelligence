@@ -1577,6 +1577,40 @@ textarea:focus {
   gap: 0.2rem;
 }
 
+.portfolio-source-toolbar > .robinhood-refresh {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+}
+
+.robinhood-refresh small {
+  display: grid;
+  gap: 0.2rem;
+  text-align: right;
+  color: #52616c;
+}
+
+.robinhood-refresh time {
+  color: #25485d;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px) {
+  .portfolio-source-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .robinhood-refresh {
+    justify-content: space-between;
+  }
+
+  .robinhood-refresh small {
+    text-align: left;
+  }
+}
+
 .portfolio-source-toolbar p,
 .portfolio-source-toolbar > .request-status {
   grid-column: 1 / -1;

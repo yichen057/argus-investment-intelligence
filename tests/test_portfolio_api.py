@@ -416,6 +416,9 @@ def test_robinhood_partial_refresh_preserves_last_complete_snapshot(tmp_path) ->
 
     assert first.status_code == 201
     assert rejected.status_code == 502
+    synced_at = first.json()["summary"]["robinhood_last_synced_at"]
+    assert datetime.fromisoformat(synced_at).tzinfo is not None
+    assert retained.json()["robinhood_last_synced_at"] == synced_at
     assert [item["symbol"] for item in retained.json()["positions"]] == ["AAPL"]
     assert retained.json()["positions"][0]["source_key"] == "robinhood_mcp"
 
@@ -460,6 +463,24 @@ def test_file_and_robinhood_sources_coexist_without_cross_source_erasure(tmp_pat
 
     assert uploaded.status_code == 201
     assert synced.status_code == 201
+    assert uploaded.json()["summary"]["robinhood_last_synced_at"] is None
+    synced_at = synced.json()["summary"]["robinhood_last_synced_at"]
+    assert synced_at and summary["robinhood_last_synced_at"] == synced_at
+    market = client.get("/portfolio/market-map").json()
+    assert market["portfolio_summary"]["robinhood_last_synced_at"] == synced_at
+    replaced = client.post(
+        "/portfolio/upload-file",
+        files={
+            "file": (
+                "new.csv",
+                b"symbol,name,asset_class,quantity,price,market_value,cost_basis,account\n"
+                b"BND,Bond ETF,Bond,2,80,160,130,IRA",
+                "text/csv",
+            )
+        },
+    )
+    assert replaced.status_code == 201
+    assert replaced.json()["summary"]["robinhood_last_synced_at"] == synced_at
     assert {(item["symbol"], item["source_key"]) for item in summary["positions"]} == {
         ("AAPL", "robinhood_mcp"),
         ("CD1", "file_upload"),

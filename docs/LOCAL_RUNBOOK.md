@@ -224,8 +224,8 @@ curl -s http://localhost:8000/portfolio/market-map
 
 The Robinhood sync endpoint is `POST /portfolio/sync-robinhood`. It succeeds only when both
 switches are true and the local Argus Sidecar has completed OAuth, passed the live capability
-fingerprint check, and is running. The browser performs the read only when the user clicks
-**Refresh positions**; Argus never refreshes in the background. Never paste a brokerage
+fingerprint check, and is running. **Refresh positions** triggers a manual read. Optional
+startup sync uses the same read-only import and snapshot checks (section 6.5). Never paste a brokerage
 password, session cookie, OAuth callback/code, or Robinhood token into a model prompt, `.env`,
 the Argus database, or a Git-tracked file.
 
@@ -305,18 +305,19 @@ The official support page confirms the following tool names and descriptions. It
 publish their complete MCP input/output JSON schemas; those must be captured from `list_tools`
 after the user authorizes a connection.
 
-**Initial allowlist / 第一阶段允许：**
+**Read-only allowlist / 只读工具范围：**
 
 | Tool | Argus purpose | Rule |
 |---|---|---|
+| `get_accounts` | Select the active default non-Agentic investments account | Sidecar only; require exactly one match and strip account identifiers before returning positions |
 | `get_equity_positions` | Import open equity/ETF quantities and cost basis | Allow only through `read_positions()` after schema validation |
 | `get_equity_quotes` | Retrieve real-time quote and prior close for at most 20 symbols | Allow only through `read_quotes(symbols)` with bounded, validated symbols |
+| `get_equity_historicals` | Heatmap historical data | Disabled by default; requires explicit opt-in on both backend and Sidecar |
 
 **Review later / 完成 Schema 与隐私审核后再考虑：**
 
 | Tool | Possible purpose | Current decision |
 |---|---|---|
-| `get_equity_historicals` | OHLCV, trend charts, volume Z-score | Deny until the Heatmap historical-cache phase |
 | `get_equity_fundamentals` | Valuation, market cap, 52-week range, dividend facts | Deny until field and ETF coverage are verified |
 | `get_portfolio` | Total value, asset-class totals, buying power | Deny initially because positions can be aggregated locally and this response is broader |
 | `get_indexes`, `get_index_quotes`, `search` | Index context and ticker resolution | Deny initially; not required for holdings sync |
@@ -327,12 +328,11 @@ after the user authorizes a connection.
 - all option order, position, quote, chain, and access-upgrade tools;
 - all watchlist create/update/follow/add/remove tools;
 - all scan create/update/run tools;
-- `get_accounts`, `get_realized_pnl`, `get_pnl_trade_history`, `get_equity_orders`;
+- `get_realized_pnl`, `get_pnl_trade_history`, `get_equity_orders`;
 - any future transfer, banking, margin, crypto-trading, or account-setting mutation;
 - every unknown tool, even when the Robinhood MCP Server advertises it successfully.
 
-`get_accounts` is read-only but still denied because it exposes account identifiers that are not
-needed for the approved Portfolio and Heatmap use cases.
+<a id="robinhood-setup"></a>
 
 ### 6.4 Capability-audit procedure / 首次连接能力审计
 
@@ -345,12 +345,9 @@ Prerequisites:
 - review the broad read access described in section 6.2;
 - never send a username, password, cookie, onboarding URL, OAuth code, or token to an AI prompt.
 
-The 2026-07-28 metadata-only refresh observed **52 tools**. The newly advertised
-`exercise_option` and `cancel_option_exercise` capabilities were reviewed as
-write operations and remain excluded from every Argus allowlist. Only
-`get_equity_positions` and `get_equity_quotes` enter the phase-one allowlist.
-`get_equity_historicals` is fingerprinted but remains disabled until its live Schema is reviewed.
-No Robinhood business-data tool was called during this audit.
+The reviewed directory now contains **105 tools**, up from 52 on 2026-07-28.
+This is a metadata baseline, not a list of permissions. None of the 53 additions
+were enabled. Order entry, option exercise and cancellation remain blocked.
 
 Codex authorization and Argus Sidecar authorization are intentionally separate security
 contexts. The backend must never copy or reuse Codex's private MCP session. Complete the local
@@ -358,17 +355,20 @@ audit as follows:
 
 ```bash
 cd /path/to/argus
+python3 -m venv .venv  # Skip if this project already has a virtual environment.
 .venv/bin/pip install -e '.[robinhood]'
 .venv/bin/argus-robinhood-sidecar authorize
 ```
 
-The second command opens Robinhood's official OAuth page. Complete identity/login steps yourself.
-If the final localhost page cannot load, copy the full callback URL from the browser address bar
-and paste it only into that terminal prompt. Do not send it in chat. This command performs
+If sign-in is needed, `authorize` opens Robinhood in your browser. Complete login yourself.
+Keep the terminal open. Argus receives the callback automatically on `127.0.0.1:8766/callback`
+for up to five minutes. No copying or pasting is needed. Once the tab confirms receipt,
+check the terminal for audit completion. If needed, rerun `authorize` and use the new tab.
+This command performs
 `list_tools` only and writes `artifacts/robinhood-capability-audit.json`; the file contains tool
 metadata and Schema fingerprints, not holdings, credentials, cookies, account numbers, or tokens.
 
-Review `added_tools`, `missing_tools`, both allowlisted Schemas, and the manifest fingerprint. A
+Review `added_tools`, `missing_tools`, the schemas of all enabled tools and the manifest fingerprint. A
 changed directory or Schema stays fail-closed. Never approve a fingerprint merely to bypass a
 warning.
 
@@ -390,19 +390,48 @@ ARGUS_ROBINHOOD_SIDECAR_URL=http://host.docker.internal:8765
 ARGUS_ROBINHOOD_SIDECAR_TOKEN=<local-random-value>
 ARGUS_ROBINHOOD_APPROVED_MANIFEST=<reviewed-manifest-fingerprint>
 ARGUS_ROBINHOOD_ENABLE_HISTORICALS=false
+# Optional: change to true to sync once on each local backend start.
+ARGUS_ROBINHOOD_SYNC_ON_STARTUP=false
 ```
 
-Start the Sidecar in a dedicated Terminal and keep it open:
+**macOS + Docker Desktop / 随 Argus 自动启停**: after OAuth and configuration, install
+the per-user agent **once** from the repository root:
 
 ```bash
-cd /path/to/argus
-set -a
-source .env
-set +a
-.venv/bin/argus-robinhood-sidecar serve
+.venv/bin/python scripts/robinhood_agent.py --install
 ```
 
-In a second Terminal, recreate only the backend and check status:
+以后照常启动 Argus 即可，不需要再开一个终端。后台任务每 10 秒检查一次本项目的
+Docker 后端。停止后端会停止它启动的 Sidecar；只关闭浏览器不会。
+
+设置 `ARGUS_ROBINHOOD_SYNC_ON_STARTUP=true` 后，每次本地后端容器启动，Argus 会在后台
+等待 Sidecar 就绪，再只读同步一次持仓。无须打开网页。刷新页面、打开多个标签页或开发
+热重载都不会重复同步。失败时保留上次完整持仓，可用 **Refresh positions** 手动重试。
+改回 `false` 并按下文重建后端即可关闭自动同步，不影响手动刷新。
+
+Startup sync defaults to off. With Robinhood selected, the backend retries readiness
+checks for about a minute, not the holdings import. Check `robinhood_startup_sync` in
+`GET /health` for `disabled`, `pending`, `success` or `failed`. No periodic sync runs.
+
+The agent watches this checkout's local Compose backend (base or V2) and the Robinhood
+switches above. It serves on `127.0.0.1:8765` only and never takes over an existing listener.
+If switching from manual mode, stop the old Sidecar with Control+C. The agent starts
+at user login; the launch plist contains no secrets. OAuth remains in macOS Keychain.
+
+To check, pause (e.g. during reauthorization), or resume the agent:
+
+```bash
+launchctl print "gui/$(id -u)/local.argus.robinhood"
+launchctl bootout "gui/$(id -u)/local.argus.robinhood"
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.argus.robinhood.plist
+```
+
+To uninstall, pause it and move only `~/Library/LaunchAgents/local.argus.robinhood.plist`
+to the Trash. For manual operation without the agent, export the Sidecar token, approved
+manifest and optional historicals flag, then run `.venv/bin/argus-robinhood-sidecar serve`.
+
+After changing backend settings, recreate the backend using the same Compose files
+as your running stack (for V2 include `-f compose.yaml -f compose.v2.yaml`). Base example:
 
 ```bash
 cd /path/to/argus
@@ -410,7 +439,10 @@ docker compose up -d --force-recreate backend
 curl -s http://localhost:8000/health
 ```
 
-Then open **Invest Suggestions** and click **Refresh positions** once. Expected behavior:
+Then open **Invest Suggestions**. If startup sync is disabled, click **Refresh positions**.
+**Last synced** shows when the last complete Robinhood snapshot was saved, in the
+browser's local time zone. Failed attempts, file imports and quote refreshes do not change it.
+Expected behavior:
 
 1. Robinhood rows show the `Robinhood` source chip; file-only bank/CD/outside assets remain.
 2. If the same ticker exists in both sources, Robinhood wins in the merged decision view.
@@ -420,7 +452,7 @@ Then open **Invest Suggestions** and click **Refresh positions** once. Expected 
 6. Robinhood Activity contains no order, review, cancellation, watchlist, option, crypto,
    margin, transfer, or banking action.
 
-Stop the Sidecar with `Control+C`. Disable both switches to return to the offline file workflow.
+Pause the agent (or use Control+C in manual mode). Disable both switches to return to the offline file workflow.
 To remove the Sidecar's OAuth material from macOS Keychain:
 
 ```bash

@@ -76,17 +76,17 @@ class FakeMetadataAndReadTransport:
         }
 
 
-def test_live_directory_baseline_has_fifty_two_tools_and_three_phase_one_reads() -> None:
+def test_live_directory_baseline_and_three_phase_one_reads() -> None:
     audit = audit_tool_declarations(_declarations())
 
-    assert len(ROBINHOOD_OBSERVED_TOOL_NAMES) == 52
+    assert len(ROBINHOOD_OBSERVED_TOOL_NAMES) == 105
     assert ROBINHOOD_PHASE_ONE_TOOLS == {
         "get_accounts",
         "get_equity_positions",
         "get_equity_quotes",
     }
     assert audit.ready_for_phase_one_reads
-    assert audit.observed_count == 52
+    assert audit.observed_count == 105
     assert not audit.added_tools
     assert not audit.missing_tools
 
@@ -231,13 +231,17 @@ def test_historicals_use_the_pinned_read_only_input_contract() -> None:
     ]
 
 
-def test_transport_rejects_order_tools_before_network_access() -> None:
+@pytest.mark.parametrize(
+    "tool",
+    ["place_equity_order", "place_advanced_order", "place_crypto_order", "get_bank_accounts"],
+)
+def test_transport_rejects_unapproved_tools_before_network_access(tool: str) -> None:
     transport = RobinhoodMcpOAuthTransport(
         server_url="https://example.invalid/mcp",
         interactive_auth=False,
     )
 
     with pytest.raises(ProviderError) as exc_info:
-        transport.call_tool("place_equity_order", {})
+        transport.call_tool(tool, {})
 
     assert exc_info.value.code == ProviderErrorCode.DENIED_TOOL
