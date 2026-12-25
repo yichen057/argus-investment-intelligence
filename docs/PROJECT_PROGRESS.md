@@ -6,6 +6,16 @@ remaining gaps. Keep resume claims tied to what is actually implemented here.
 Detailed interview questions and answers are maintained in
 `docs/INTERVIEW_QA.md`.
 
+## 2026-12-24 — Record evaluation-script calls in the usage ledger
+
+- The July ledger fix kept usage when a Run was deleted. It did not cover paid scripts
+  that have no Run: `argus-model-benchmark` and `semantic_cli` never stored their calls.
+- Both now write one ledger row per provider call, including failed calls, and commit each
+  row on its own. If the ledger is not available, they stop before calling a model.
+- Known limits: earlier script calls, including at least 12 DeepSeek calls on 2026-07-17,
+  are not backfilled. The July gap (1 local call, 32 at the provider) is therefore only
+  partly explained by deleted Runs; the remaining calls cannot be traced.
+
 ## 2026-12-24 — Semantic claim verification
 
 - After the rule-based citation check passes, one extra model call now asks whether each

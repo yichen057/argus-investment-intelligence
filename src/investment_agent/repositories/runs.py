@@ -67,6 +67,27 @@ class ModelCallCreate:
 
 
 @dataclass(frozen=True)
+class ApiUsageCreate:
+    """One external model call. Scripts without a Run leave ``run_id`` empty."""
+
+    provider: str
+    model: str
+    deployment: str
+    prompt_tokens: int
+    completion_tokens: int
+    estimated_cost_usd: float
+    source: str
+    serving_engine: str | None = None
+    latency_ms: int | None = None
+    success: bool = True
+    input_cost_per_million_usd: float | None = None
+    output_cost_per_million_usd: float | None = None
+    request_count: int = 1
+    run_id: int | None = None
+    model_call_id: int | None = None
+
+
+@dataclass(frozen=True)
 class ClaimCreate:
     run_id: int
     claim_text: str
@@ -215,32 +236,58 @@ class AgentRunRepository:
         )
         self._session.add(record)
         self._session.flush()
-        # Keep local deterministic calls in the deletable ModelCall trace for
-        # debugging, but never present their word-count approximation as paid
-        # provider API usage.
-        if payload.deployment.lower() != "local":
-            self._session.add(
-                ApiUsageLedger(
-                    usage_key=f"runtime:{uuid4().hex}",
-                    run_id_snapshot=payload.run_id,
-                    model_call_id_snapshot=record.id,
-                    provider=payload.provider,
-                    model=payload.model,
-                    deployment=payload.deployment,
-                    serving_engine=payload.serving_engine,
-                    prompt_tokens=payload.prompt_tokens,
-                    completion_tokens=payload.completion_tokens,
-                    request_count=max(1, payload.request_count),
-                    input_cost_per_million_usd=payload.input_cost_per_million_usd,
-                    output_cost_per_million_usd=payload.output_cost_per_million_usd,
-                    estimated_cost_usd=payload.estimated_cost_usd,
-                    latency_ms=payload.latency_ms,
-                    success=payload.success,
-                    source="runtime",
-                )
+        self.record_api_usage(
+            ApiUsageCreate(
+                provider=payload.provider,
+                model=payload.model,
+                deployment=payload.deployment,
+                serving_engine=payload.serving_engine,
+                prompt_tokens=payload.prompt_tokens,
+                completion_tokens=payload.completion_tokens,
+                request_count=payload.request_count,
+                input_cost_per_million_usd=payload.input_cost_per_million_usd,
+                output_cost_per_million_usd=payload.output_cost_per_million_usd,
+                estimated_cost_usd=payload.estimated_cost_usd,
+                latency_ms=payload.latency_ms,
+                success=payload.success,
+                source="runtime",
+                run_id=payload.run_id,
+                model_call_id=record.id,
             )
-        self._session.flush()
+        )
         return record
+
+    def record_api_usage(self, payload: ApiUsageCreate) -> ApiUsageLedger | None:
+        """Append one external call to the ledger that survives Run deletion.
+
+        Local deterministic calls stay in the deletable ModelCall trace for
+        debugging. Their word-count approximation is never presented as paid
+        provider API usage, so nothing is written for them here.
+        """
+
+        if payload.deployment.lower() == "local":
+            return None
+        entry = ApiUsageLedger(
+            usage_key=f"{payload.source}:{uuid4().hex}",
+            run_id_snapshot=payload.run_id,
+            model_call_id_snapshot=payload.model_call_id,
+            provider=payload.provider,
+            model=payload.model,
+            deployment=payload.deployment,
+            serving_engine=payload.serving_engine,
+            prompt_tokens=payload.prompt_tokens,
+            completion_tokens=payload.completion_tokens,
+            request_count=max(1, payload.request_count),
+            input_cost_per_million_usd=payload.input_cost_per_million_usd,
+            output_cost_per_million_usd=payload.output_cost_per_million_usd,
+            estimated_cost_usd=payload.estimated_cost_usd,
+            latency_ms=payload.latency_ms,
+            success=payload.success,
+            source=payload.source,
+        )
+        self._session.add(entry)
+        self._session.flush()
+        return entry
 
     def record_provider_billing_snapshot(
         self,

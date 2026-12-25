@@ -4,11 +4,14 @@ import argparse
 from pathlib import Path
 from typing import Sequence
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from investment_agent.config import get_settings
 from investment_agent.evaluation.model_benchmark import (
     ModelBenchmarkRunner,
     save_model_benchmark,
 )
+from investment_agent.evaluation.usage import open_usage_recorder
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -28,7 +31,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--max-cost-usd", type=float, default=None)
     parser.add_argument("--output-dir", default="eval-results")
     args = parser.parse_args(argv)
-    result = ModelBenchmarkRunner(get_settings()).run(
+    settings = get_settings()
+    try:
+        record_usage = open_usage_recorder(settings, source="benchmark")
+    except SQLAlchemyError as exc:
+        parser.error(
+            "The API usage ledger is not available, so no model was called. "
+            f"Start PostgreSQL and apply migrations first ({type(exc).__name__})."
+        )
+    result = ModelBenchmarkRunner(settings, record_usage=record_usage).run(
         dataset_path=Path(args.dataset),
         model_ids=tuple(args.models),
         max_cost_usd=args.max_cost_usd,

@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from investment_agent.config import Settings
+from investment_agent.evaluation.usage import UsageRecorder
 from investment_agent.harness.types import ToolResult
 from investment_agent.providers import OpenAICompatibleModelProvider
 from investment_agent.providers.types import ModelProvider, ModelRequest
@@ -103,9 +104,11 @@ class ModelBenchmarkRunner:
         settings: Settings,
         *,
         providers: dict[str, ModelProvider] | None = None,
+        record_usage: UsageRecorder | None = None,
     ) -> None:
         self._settings = settings
         self._providers = providers
+        self._record_usage = record_usage
 
     def run(
         self,
@@ -170,6 +173,7 @@ class ModelBenchmarkRunner:
                         model_id=model_id,
                         case=case,
                         stage=stage,
+                        record_usage=self._record_usage,
                     )
                     scores.append(score)
                     spent = round(spent + score.estimated_cost_usd, 10)
@@ -319,6 +323,7 @@ def _run_stage(
     model_id: str,
     case: dict[str, Any],
     stage: str,
+    record_usage: UsageRecorder | None = None,
 ) -> ModelStageScore:
     evidence = tuple(
         ClaimEvidence(
@@ -360,6 +365,9 @@ def _run_stage(
         )
     )
     latency_ms = int((perf_counter() - started) * 1000)
+    if record_usage is not None:
+        # Record before scoring: the provider may bill a call that later fails here.
+        record_usage(response, latency_ms)
     if not response.success:
         return ModelStageScore(
             case_id=str(case["id"]),

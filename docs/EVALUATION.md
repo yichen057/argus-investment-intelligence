@@ -98,6 +98,11 @@ dataset version, per-stage quality components, latency, token counts, estimated
 cost, failures, skipped models, and recommendations. They are evaluation
 artifacts, not database Runs and not automatic deployment decisions.
 
+Each provider call is also written to the API usage ledger with source `benchmark`
+(`semantic-eval` for the semantic check), so it counts in Historical API usage. If the
+ledger is not available, the script stops before calling a model. Calls made before this
+change, including the 2026-07-17 runs, were never stored and are not backfilled.
+
 First bounded live comparison on 2026-07-17:
 
 | Measurement | Result |
