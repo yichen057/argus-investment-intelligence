@@ -1,4 +1,5 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -190,7 +191,8 @@ def test_historical_projector_rejects_current_and_interpolated_bars() -> None:
 
 
 def test_historicals_correct_post_close_session_move() -> None:
-    today = date.today()
+    # Match the provider's session cutoff even after midnight UTC.
+    today = datetime.now(ZoneInfo("America/New_York")).date()
 
     class PostCloseClient(FakeRobinhoodClient):
         def read_quotes(self, symbols) -> object:
@@ -273,7 +275,7 @@ def test_robinhood_historical_volume_is_bounded_and_cached() -> None:
                     },
                 )
             )
-            today = date.today()
+            today = datetime.now(ZoneInfo("America/New_York")).date()
             return {
                 "results": [
                     {
